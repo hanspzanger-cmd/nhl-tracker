@@ -1,0 +1,55 @@
+name: Build and Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build macOS app
+        run: python build.py
+
+      - name: Zip macOS app
+        run: cd dist && zip -r "../NHL-Tracker-macOS.zip" "NHL Tracker.app"
+
+      - name: Upload macOS release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: NHL-Tracker-macOS.zip
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build Windows app
+        run: python build.py
+
+      - name: Zip Windows app
+        run: Compress-Archive -Path "dist/NHL Tracker" -DestinationPath "NHL-Tracker-Windows.zip"
+
+      - name: Upload Windows release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: NHL-Tracker-Windows.zip
