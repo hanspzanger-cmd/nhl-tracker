@@ -1,0 +1,23 @@
+# Build artifacts
+build/
+dist/
+*.spec
+
+# Old macOS-specific build files
+NHL Tracker.app/
+.python-embed/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Runtime files
+settings.json
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
