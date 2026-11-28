@@ -24,7 +24,9 @@ jobs:
         run: python build.py
 
       - name: Zip macOS app
-        run: cd dist && zip -r "../NHL-Tracker-macOS.zip" "NHL Tracker.app"
+        # ditto preserves the symlinks and signature inside the bundle; plain
+        # zip dereferences them and leaves the .app failing signature checks
+        run: ditto -c -k --sequesterRsrc --keepParent "dist/NHL Tracker.app" "NHL-Tracker-macOS.zip"
 
       - name: Upload macOS release asset
         uses: softprops/action-gh-release@v2

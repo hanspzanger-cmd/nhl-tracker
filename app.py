@@ -3,6 +3,8 @@ NHL Live Game Tracker
 A desktop widget with Apple glass/vibrancy aesthetic.
 """
 
+__version__ = "1.1.0"
+
 import os
 import sys
 
@@ -55,7 +57,7 @@ from nhl_api import NHLApi, parse_game_info, get_team_record_from_standings, cal
 import time as time_module
 import subprocess
 
-# Paths — handle both normal execution and PyInstaller frozen bundles
+# Paths - handle both normal execution and PyInstaller frozen bundles
 if getattr(sys, 'frozen', False):
     # PyInstaller bundle: data files in temp _MEIPASS, settings next to executable
     BUNDLE_DIR = sys._MEIPASS
@@ -67,25 +69,44 @@ else:
 SCRIPT_DIR = BUNDLE_DIR  # backward compat for any remaining references
 GOAL_HORN_PATH = os.path.join(BUNDLE_DIR, "goal_horn.wav")
 
-# Settings persistence (writable location, next to executable or source)
-SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
+
+def _user_config_dir() -> str:
+    """Per-user, writable configuration directory for this app."""
+    if sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support")
+    elif sys.platform == "win32":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "NHL Tracker")
+
+
+# Settings live outside the app bundle. Writing inside it breaks the code
+# signature, and silently fails when the app is installed somewhere the user
+# cannot write, such as /Applications.
+SETTINGS_DIR = _user_config_dir()
+SETTINGS_PATH = os.path.join(SETTINGS_DIR, "settings.json")
+LEGACY_SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
 DEFAULT_SETTINGS = {"goal_horn": True, "goal_flash": True, "powerplay_flash": True}
 
 
 def load_settings() -> dict:
-    """Load settings from JSON file, falling back to defaults."""
-    try:
-        with open(SETTINGS_PATH, "r") as f:
-            saved = json.load(f)
-            # Merge with defaults so new keys are always present
-            return {**DEFAULT_SETTINGS, **saved}
-    except (FileNotFoundError, json.JSONDecodeError):
-        return dict(DEFAULT_SETTINGS)
+    """Load settings, migrating from the old in-bundle location when present."""
+    for path in (SETTINGS_PATH, LEGACY_SETTINGS_PATH):
+        try:
+            with open(path, "r") as f:
+                saved = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            continue
+        # Merge with defaults so new keys are always present
+        return {**DEFAULT_SETTINGS, **saved}
+    return dict(DEFAULT_SETTINGS)
 
 
 def save_settings(settings: dict):
-    """Save settings dict to JSON file."""
+    """Save settings dict to JSON file in the per-user config directory."""
     try:
+        os.makedirs(SETTINGS_DIR, exist_ok=True)
         with open(SETTINGS_PATH, "w") as f:
             json.dump(settings, f, indent=2)
     except Exception as e:
@@ -135,6 +156,28 @@ GLASS = {
 
 # SF Pro inspired font (falls back to system fonts)
 FONT_FAMILY = "SF Pro Display" if sys.platform == "darwin" else "Segoe UI"
+
+# Font scale for the expanded game detail window (1.0 = original sizes).
+# Bump this one number to resize every label in GameDetailPanel together.
+DETAIL_FONT_SCALE = 1.25
+
+
+def detail_font(size: int, weight: str = "normal"):
+    """Build a scaled font tuple for the game detail panel."""
+    scaled = max(1, round(size * DETAIL_FONT_SCALE))
+    return (FONT_FAMILY, scaled) if weight == "normal" else (FONT_FAMILY, scaled, weight)
+
+
+def detail_px(px: int) -> int:
+    """Scale a pixel measurement (column widths, window size) alongside the fonts."""
+    return max(1, round(px * DETAIL_FONT_SCALE))
+
+
+# Team logo size in the expanded game detail window, as a base size at scale 1.0.
+# Source PNGs are 64x64, so the rendered size (base * DETAIL_FONT_SCALE) is
+# cleanest at or below 64.
+DETAIL_LOGO_SIZE = 48
+
 
 # Logo cache to avoid reloading
 LOGO_CACHE: Dict[str, 'ImageTk.PhotoImage'] = {}
@@ -764,7 +807,7 @@ class GameDetailPanel(tk.Toplevel):
         parent.update_idletasks()
         parent_x = parent.winfo_x()
         parent_y = parent.winfo_y()
-        popup_width = 480
+        popup_width = detail_px(480)
         popup_height = 700
         # Place to the left of parent with a small gap
         x = parent_x - popup_width - 10
@@ -890,7 +933,7 @@ class GameDetailPanel(tk.Toplevel):
             return
 
         def load():
-            photo = load_team_logo(logo_url, size=32)  # Larger logos for detail panel
+            photo = load_team_logo(logo_url, size=detail_px(DETAIL_LOGO_SIZE))
             if photo and self.winfo_exists():
                 # Store reference to prevent garbage collection
                 setattr(self, attr_name, photo)
@@ -933,12 +976,12 @@ class GameDetailPanel(tk.Toplevel):
         away_info = tk.Frame(away_frame, bg=GLASS["bg"])
         away_info.pack(side=tk.LEFT)
         tk.Label(away_info, text=away["abbrev"], fg=GLASS["text"], bg=GLASS["bg"],
-                 font=(FONT_FAMILY, 20, "bold")).pack(anchor=tk.W)
+                 font=detail_font(20, "bold")).pack(anchor=tk.W)
         self.away_sog_label = tk.Label(away_info, text="", fg=GLASS["text_secondary"],
-                                        bg=GLASS["bg"], font=(FONT_FAMILY, 10))
+                                        bg=GLASS["bg"], font=detail_font(10))
         self.away_sog_label.pack(anchor=tk.W)
         self.away_record_label = tk.Label(away_info, text="--", fg=GLASS["text_secondary"],
-                                           bg=GLASS["bg"], font=(FONT_FAMILY, 11))
+                                           bg=GLASS["bg"], font=detail_font(11))
         self.away_record_label.pack(anchor=tk.W)
 
         # Score
@@ -951,7 +994,7 @@ class GameDetailPanel(tk.Toplevel):
             score_text = "vs"
 
         self.score_label = tk.Label(score_frame, text=score_text, fg=GLASS["text"], bg=GLASS["bg"],
-                 font=(FONT_FAMILY, 28, "bold"))
+                 font=detail_font(28, "bold"))
         self.score_label.pack()
 
         if state in ("LIVE", "CRIT"):
@@ -960,16 +1003,16 @@ class GameDetailPanel(tk.Toplevel):
             in_intermission = self.game_data.get("in_intermission", False)
             status_text = self._format_period_display(period, clock, in_intermission)
             self.status_label = tk.Label(score_frame, text=status_text, fg=GLASS["red"], bg=GLASS["bg"],
-                     font=(FONT_FAMILY, 12, "bold"))
+                     font=detail_font(12, "bold"))
             self.status_label.pack()
         elif state in ("FINAL", "OFF"):
             self.status_label = tk.Label(score_frame, text="Final", fg=GLASS["text_tertiary"], bg=GLASS["bg"],
-                     font=(FONT_FAMILY, 12))
+                     font=detail_font(12))
             self.status_label.pack()
         else:
             start_time = self._format_start_time(self.game_data["start_time"])
             self.status_label = tk.Label(score_frame, text=start_time, fg=GLASS["text_secondary"], bg=GLASS["bg"],
-                     font=(FONT_FAMILY, 12))
+                     font=detail_font(12))
             self.status_label.pack()
 
         # Home team
@@ -979,12 +1022,12 @@ class GameDetailPanel(tk.Toplevel):
         home_info = tk.Frame(home_frame, bg=GLASS["bg"])
         home_info.pack(side=tk.RIGHT)
         tk.Label(home_info, text=home["abbrev"], fg=GLASS["text"], bg=GLASS["bg"],
-                 font=(FONT_FAMILY, 20, "bold")).pack(anchor=tk.E)
+                 font=detail_font(20, "bold")).pack(anchor=tk.E)
         self.home_sog_label = tk.Label(home_info, text="", fg=GLASS["text_secondary"],
-                                        bg=GLASS["bg"], font=(FONT_FAMILY, 10))
+                                        bg=GLASS["bg"], font=detail_font(10))
         self.home_sog_label.pack(anchor=tk.E)
         self.home_record_label = tk.Label(home_info, text="--", fg=GLASS["text_secondary"],
-                                           bg=GLASS["bg"], font=(FONT_FAMILY, 11))
+                                           bg=GLASS["bg"], font=detail_font(11))
         self.home_record_label.pack(anchor=tk.E)
 
         # Home team logo
@@ -1034,11 +1077,11 @@ class GameDetailPanel(tk.Toplevel):
                 canvas.yview_scroll(int(-1 * event.delta), "units")
             else:
                 canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        canvas.bind_all("<MouseWheel>", _on_mousewheel)
-        self.protocol("WM_DELETE_WINDOW", lambda: (canvas.unbind_all("<MouseWheel>"), self._on_close()))
+        self.bind("<MouseWheel>", _on_mousewheel)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.loading_label = tk.Label(self.content_frame, text="Loading...",
-                                       fg=GLASS["text_tertiary"], bg=GLASS["bg"], font=(FONT_FAMILY, 11))
+                                       fg=GLASS["text_tertiary"], bg=GLASS["bg"], font=detail_font(11))
         self.loading_label.pack(pady=20)
 
     def _format_start_time(self, utc_time: str) -> str:
@@ -1119,7 +1162,7 @@ class GameDetailPanel(tk.Toplevel):
 
         tk.Frame(header, bg=self._get_team_color(abbrev), width=3).pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
         tk.Label(header, text=abbrev, fg=GLASS["text"], bg=GLASS["bg"],
-                 font=(FONT_FAMILY, 13, "bold")).pack(side=tk.LEFT)
+                 font=detail_font(13, "bold")).pack(side=tk.LEFT)
 
         details = tk.Frame(section, bg=GLASS["bg"])
         details.pack(fill=tk.X, padx=15, pady=(5, 0))
@@ -1129,7 +1172,7 @@ class GameDetailPanel(tk.Toplevel):
             streak = record["streak"]
             streak_color = GLASS["green"] if streak.startswith("W") else GLASS["red"] if streak.startswith("L") else GLASS["text_secondary"]
             tk.Label(details, text=f"Streak: {streak}", fg=streak_color, bg=GLASS["bg"],
-                     font=(FONT_FAMILY, 11, "bold")).pack(anchor=tk.W, pady=(0, 4))
+                     font=detail_font(11, "bold")).pack(anchor=tk.W, pady=(0, 4))
 
         info_text = []
         if record.get("points"):
@@ -1141,7 +1184,7 @@ class GameDetailPanel(tk.Toplevel):
 
         if info_text:
             tk.Label(details, text="  |  ".join(info_text), fg=GLASS["text_secondary"],
-                     bg=GLASS["bg"], font=(FONT_FAMILY, 10)).pack(anchor=tk.W)
+                     bg=GLASS["bg"], font=detail_font(10)).pack(anchor=tk.W)
 
         # Player stats from boxscore
         if player_stats:
@@ -1178,12 +1221,12 @@ class GameDetailPanel(tk.Toplevel):
 
             # Configure columns
             for col_idx, (_, minw, weight, _) in enumerate(skater_cols):
-                table.columnconfigure(col_idx, weight=weight, minsize=minw)
+                table.columnconfigure(col_idx, weight=weight, minsize=detail_px(minw))
 
             # Header row
             for col_idx, (text, _, _, anchor) in enumerate(skater_cols):
                 tk.Label(table, text=text, fg=GLASS["text_tertiary"], bg=GLASS["bg"],
-                         font=(FONT_FAMILY, 8, "bold"), anchor=anchor).grid(
+                         font=detail_font(8, "bold"), anchor=anchor).grid(
                     row=0, column=col_idx, sticky="ew", padx=(0, 2), pady=(0, 3))
 
             # Separator under header
@@ -1221,7 +1264,7 @@ class GameDetailPanel(tk.Toplevel):
 
                 for col_idx, (text, anchor, fg, weight) in enumerate(cells):
                     tk.Label(table, text=text, fg=fg, bg=GLASS["bg"],
-                             font=(FONT_FAMILY, 8, weight), anchor=anchor).grid(
+                             font=detail_font(8, weight), anchor=anchor).grid(
                         row=row_idx, column=col_idx, sticky="ew", padx=(0, 2), pady=0)
 
         # --- Goalies table ---
@@ -1241,12 +1284,12 @@ class GameDetailPanel(tk.Toplevel):
             ]
 
             for col_idx, (_, minw, weight, _) in enumerate(goalie_cols):
-                gtable.columnconfigure(col_idx, weight=weight, minsize=minw)
+                gtable.columnconfigure(col_idx, weight=weight, minsize=detail_px(minw))
 
             # Header
             for col_idx, (text, _, _, anchor) in enumerate(goalie_cols):
                 tk.Label(gtable, text=text, fg=GLASS["text_tertiary"], bg=GLASS["bg"],
-                         font=(FONT_FAMILY, 8, "bold"), anchor=anchor).grid(
+                         font=detail_font(8, "bold"), anchor=anchor).grid(
                     row=0, column=col_idx, sticky="ew", padx=(0, 2), pady=(0, 3))
 
             tk.Frame(gtable, bg=GLASS["separator"], height=1).grid(
@@ -1275,8 +1318,251 @@ class GameDetailPanel(tk.Toplevel):
 
                 for col_idx, (text, anchor, fg, weight) in enumerate(gcells):
                     tk.Label(gtable, text=text, fg=fg, bg=GLASS["bg"],
-                             font=(FONT_FAMILY, 8, weight), anchor=anchor).grid(
+                             font=detail_font(8, weight), anchor=anchor).grid(
                         row=row_idx, column=col_idx, sticky="ew", padx=(0, 2), pady=0)
+
+
+class StandingsPanel(tk.Toplevel):
+    """Popup window showing current standings, split by conference."""
+
+    CONFERENCES = ("Eastern", "Western")
+
+    # (header, min_width, weight, anchor)
+    COLUMNS = [
+        ("#", 26, 0, tk.CENTER),
+        ("Team", 0, 1, tk.W),
+        ("GP", 30, 0, tk.CENTER),
+        ("W", 26, 0, tk.CENTER),
+        ("L", 26, 0, tk.CENTER),
+        ("OT", 28, 0, tk.CENTER),
+        ("PTS", 34, 0, tk.CENTER),
+        ("P%", 40, 0, tk.CENTER),
+        ("L10", 52, 0, tk.CENTER),
+        ("STRK", 42, 0, tk.CENTER),
+    ]
+
+    def __init__(self, parent, api: NHLApi):
+        super().__init__(parent)
+        self.api = api
+        self.parent = parent
+        self.rows = []                 # raw team rows from the API
+        self.conference = "Eastern"    # currently selected tab
+        self._logo_photos = []         # keep PhotoImage refs alive
+        self.tab_labels = {}
+
+        self.title("NHL Standings")
+        self.configure(bg=GLASS["bg"])
+        self.resizable(True, True)
+
+        # Position beside the sidebar, same convention as the game detail panel
+        parent.update_idletasks()
+        width, height = detail_px(520), 720
+        x = parent.winfo_x() - width - 10
+        if x < 0:
+            x = parent.winfo_x() + parent.winfo_width() + 10
+        self.geometry(f"{width}x{height}+{x}+{parent.winfo_y()}")
+
+        self.transient(parent)
+        self.attributes("-topmost", True)
+
+        self._create_widgets()
+        self._load_data()
+
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+
+    # ---------- layout ----------
+
+    def _create_widgets(self):
+        header = tk.Frame(self, bg=GLASS["bg"], pady=10)
+        header.pack(fill=tk.X, padx=16)
+
+        tk.Label(header, text="Standings", fg=GLASS["text"], bg=GLASS["bg"],
+                 font=detail_font(20, "bold")).pack(side=tk.LEFT)
+
+        self.refresh_btn = tk.Label(header, text="↻", fg=GLASS["text_tertiary"], bg=GLASS["bg"],
+                                    font=detail_font(12))
+        self.refresh_btn.pack(side=tk.RIGHT)
+        self.refresh_btn.bind("<Button-1>", lambda e: self._load_data())
+        self.refresh_btn.bind("<Enter>", lambda e: self.refresh_btn.config(fg=GLASS["accent"]))
+        self.refresh_btn.bind("<Leave>", lambda e: self.refresh_btn.config(fg=GLASS["text_tertiary"]))
+
+        # Conference toggle
+        toggle = tk.Frame(self, bg=GLASS["bg"])
+        toggle.pack(fill=tk.X, padx=16, pady=(0, 8))
+
+        for conf in self.CONFERENCES:
+            pill = tk.Label(toggle, text=conf, bg=GLASS["bg"], fg=GLASS["text_tertiary"],
+                            font=detail_font(11, "bold"), padx=14, pady=5)
+            pill.pack(side=tk.LEFT, padx=(0, 6))
+            pill.bind("<Button-1>", lambda e, c=conf: self._select_conference(c))
+            pill.bind("<Enter>", lambda e, c=conf: self._hover_tab(c, True))
+            pill.bind("<Leave>", lambda e, c=conf: self._hover_tab(c, False))
+            self.tab_labels[conf] = pill
+
+        self._paint_tabs()
+
+        tk.Frame(self, bg=GLASS["separator"], height=1).pack(fill=tk.X, padx=16)
+
+        # Scrollable body
+        body = tk.Frame(self, bg=GLASS["bg"])
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=8)
+
+        self.canvas = tk.Canvas(body, bg=GLASS["bg"], highlightthickness=0, bd=0)
+        scrollbar = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.canvas.yview,
+                                  style="Subtle.Vertical.TScrollbar")
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y, padx=(4, 0))
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        self.table_frame = tk.Frame(self.canvas, bg=GLASS["bg"])
+        self.table_window = self.canvas.create_window((0, 0), window=self.table_frame, anchor=tk.NW)
+        self.table_frame.bind("<Configure>",
+                              lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>",
+                         lambda e: self.canvas.itemconfig(self.table_window, width=e.width))
+        self.bind("<MouseWheel>", self._on_mousewheel)
+
+        self.status_label = tk.Label(self.table_frame, text="Loading standings...",
+                                     fg=GLASS["text_tertiary"], bg=GLASS["bg"],
+                                     font=detail_font(11))
+        self.status_label.pack(anchor=tk.W, padx=6, pady=10)
+
+    def _on_mousewheel(self, event):
+        if sys.platform == "darwin":
+            self.canvas.yview_scroll(int(-1 * event.delta), "units")
+        else:
+            self.canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+    # ---------- conference toggle ----------
+
+    def _paint_tabs(self):
+        for conf, pill in self.tab_labels.items():
+            selected = conf == self.conference
+            pill.config(bg=GLASS["card"] if selected else GLASS["bg"],
+                        fg=GLASS["text"] if selected else GLASS["text_tertiary"])
+
+    def _hover_tab(self, conf: str, entering: bool):
+        if conf == self.conference:
+            return
+        pill = self.tab_labels[conf]
+        pill.config(fg=GLASS["text"] if entering else GLASS["text_tertiary"])
+
+    def _select_conference(self, conf: str):
+        if conf == self.conference:
+            return
+        self.conference = conf
+        self._paint_tabs()
+        self._render()
+        self.canvas.yview_moveto(0)
+
+    # ---------- data ----------
+
+    def _load_data(self):
+        def fetch():
+            standings = self.api.get_standings()
+            if not self.winfo_exists():
+                return
+            rows = standings.get("standings", []) if standings else []
+            self.after(0, lambda: self._on_data(rows))
+
+        threading.Thread(target=fetch, daemon=True).start()
+
+    def _on_data(self, rows: list):
+        self.rows = rows
+        self._render()
+
+    # ---------- rendering ----------
+
+    def _render(self):
+        for child in self.table_frame.winfo_children():
+            child.destroy()
+        self._logo_photos = []
+
+        if not self.rows:
+            tk.Label(self.table_frame, text="Standings unavailable. Check your connection.",
+                     fg=GLASS["text_tertiary"], bg=GLASS["bg"], font=detail_font(11)).pack(
+                anchor=tk.W, padx=6, pady=10)
+            return
+
+        teams = [t for t in self.rows if t.get("conferenceName") == self.conference]
+
+        # Group the conference into its divisions, each ranked on its own
+        divisions: Dict[str, List[dict]] = {}
+        for team in teams:
+            divisions.setdefault(team.get("divisionName", "Other"), []).append(team)
+
+        for index, division in enumerate(sorted(divisions)):
+            members = sorted(divisions[division], key=lambda t: t.get("divisionSequence", 99))
+            self._render_division(division, members, first=(index == 0))
+
+    def _render_division(self, division: str, teams: List[dict], first: bool):
+        """Render one division: a heading followed by its ranked teams."""
+        heading = tk.Frame(self.table_frame, bg=GLASS["bg"])
+        heading.pack(fill=tk.X, pady=(0 if first else 18, 6))
+
+        tk.Frame(heading, bg=GLASS["accent"], width=3).pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
+        tk.Label(heading, text=division, fg=GLASS["text"], bg=GLASS["bg"],
+                 font=detail_font(13, "bold")).pack(side=tk.LEFT)
+
+        table = tk.Frame(self.table_frame, bg=GLASS["bg"])
+        table.pack(fill=tk.X)
+
+        for col_idx, (_, minw, weight, _) in enumerate(self.COLUMNS):
+            table.columnconfigure(col_idx, weight=weight, minsize=detail_px(minw))
+
+        for col_idx, (text, _, _, anchor) in enumerate(self.COLUMNS):
+            tk.Label(table, text=text, fg=GLASS["text_tertiary"], bg=GLASS["bg"],
+                     font=detail_font(9, "bold"), anchor=anchor).grid(
+                row=0, column=col_idx, sticky="ew", padx=(0, 3), pady=(0, 4))
+
+        tk.Frame(table, bg=GLASS["separator"], height=1).grid(
+            row=1, column=0, columnspan=len(self.COLUMNS), sticky="ew", pady=(0, 3))
+
+        for row_idx, team in enumerate(teams, start=2):
+            self._render_team_row(table, row_idx, team)
+
+    def _render_team_row(self, table: tk.Frame, row_idx: int, team: dict):
+        abbrev = team.get("teamAbbrev", {}).get("default", "")
+        rank = team.get("divisionSequence", 0)
+        points = team.get("points", 0)
+        streak_code = team.get("streakCode", "")
+        streak = f"{streak_code}{team.get('streakCount', '')}" if streak_code else "-"
+        streak_color = {"W": GLASS["green"], "L": GLASS["red"]}.get(streak_code, GLASS["text_secondary"])
+        pct = team.get("pointPctg")
+        pct_text = f"{pct:.3f}".lstrip("0") if isinstance(pct, (int, float)) else "-"
+        l10 = f"{team.get('l10Wins', 0)}-{team.get('l10Losses', 0)}-{team.get('l10OtLosses', 0)}"
+
+        # Rank
+        tk.Label(table, text=str(rank), fg=GLASS["text_tertiary"], bg=GLASS["bg"],
+                 font=detail_font(9), anchor=tk.CENTER).grid(
+            row=row_idx, column=0, sticky="ew", padx=(0, 3), pady=1)
+
+        # Team: logo + abbreviation
+        team_cell = tk.Frame(table, bg=GLASS["bg"])
+        team_cell.grid(row=row_idx, column=1, sticky="ew", padx=(0, 3), pady=1)
+
+        photo = load_team_logo(abbrev, size=detail_px(18))
+        if photo is not None:
+            self._logo_photos.append(photo)
+            tk.Label(team_cell, image=photo, bg=GLASS["bg"]).pack(side=tk.LEFT, padx=(0, 6))
+
+        tk.Label(team_cell, text=abbrev, fg=GLASS["text"], bg=GLASS["bg"],
+                 font=detail_font(11, "bold"), anchor=tk.W).pack(side=tk.LEFT)
+
+        cells = [
+            (str(team.get("gamesPlayed", 0)), GLASS["text_tertiary"], "normal"),
+            (str(team.get("wins", 0)), GLASS["text_secondary"], "normal"),
+            (str(team.get("losses", 0)), GLASS["text_secondary"], "normal"),
+            (str(team.get("otLosses", 0)), GLASS["text_secondary"], "normal"),
+            (str(points), GLASS["text"], "bold"),
+            (pct_text, GLASS["text_tertiary"], "normal"),
+            (l10, GLASS["text_tertiary"], "normal"),
+            (streak, streak_color, "normal"),
+        ]
+        for offset, (text, fg, weight) in enumerate(cells, start=2):
+            tk.Label(table, text=text, fg=fg, bg=GLASS["bg"],
+                     font=detail_font(9, weight), anchor=tk.CENTER).grid(
+                row=row_idx, column=offset, sticky="ew", padx=(0, 3), pady=1)
 
 
 class SettingsPanel(tk.Toplevel):
@@ -1397,6 +1683,7 @@ class NHLTrackerApp:
         self.running = True
         self.detail_panel = None
         self.settings_panel = None
+        self.standings_panel = None
         self.selected_date = datetime.now().date()
         self.last_updated = None
 
@@ -1431,12 +1718,25 @@ class NHLTrackerApp:
         header_frame = tk.Frame(self.root, bg=GLASS["bg"], pady=10)
         header_frame.pack(fill=tk.X, padx=15)
 
+        # Left column: NHL logo/title with the Standings link beneath it
+        left_frame = tk.Frame(header_frame, bg=GLASS["bg"])
+        left_frame.pack(side=tk.LEFT)
+
         # NHL logo/title (starts as text, replaced with logo when loaded)
         self.title_label = tk.Label(
-            header_frame, text="NHL", fg=GLASS["text"], bg=GLASS["bg"],
+            left_frame, text="NHL", fg=GLASS["text"], bg=GLASS["bg"],
             font=(FONT_FAMILY, 22, "bold")
         )
-        self.title_label.pack(side=tk.LEFT)
+        self.title_label.pack(anchor=tk.W)
+
+        self.standings_btn = tk.Label(
+            left_frame, text="Standings", fg=GLASS["text_secondary"], bg=GLASS["bg"],
+            font=(FONT_FAMILY, 11)
+        )
+        self.standings_btn.pack(anchor=tk.W, pady=(4, 0))
+        self.standings_btn.bind("<Button-1>", lambda e: self._show_standings())
+        self.standings_btn.bind("<Enter>", lambda e: self.standings_btn.config(fg=GLASS["accent"]))
+        self.standings_btn.bind("<Leave>", lambda e: self.standings_btn.config(fg=GLASS["text_secondary"]))
 
         # Load NHL logo asynchronously
         self._load_nhl_logo()
@@ -1542,7 +1842,9 @@ class NHLTrackerApp:
 
         self.games_frame.bind("<Configure>", self._on_frame_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
-        self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
+        # Bind on the toplevel, not bind_all: a toplevel binding still catches
+        # wheel events from every child widget, but popups keep their own.
+        self.root.bind("<MouseWheel>", self._on_mousewheel)
 
         # Settings footer
         tk.Frame(self.root, bg=GLASS["separator"], height=1).pack(fill=tk.X, padx=15)
@@ -1550,12 +1852,18 @@ class NHLTrackerApp:
         footer.pack(fill=tk.X, padx=15)
         self.gear_btn = tk.Label(
             footer, text="\u2699", fg=GLASS["text_tertiary"], bg=GLASS["bg"],
-            font=(FONT_FAMILY, 16)
+            font=(FONT_FAMILY, 24)
         )
         self.gear_btn.pack(side=tk.LEFT)
         self.gear_btn.bind("<Button-1>", lambda e: self._show_settings())
         self.gear_btn.bind("<Enter>", lambda e: self.gear_btn.config(fg=GLASS["text"]))
         self.gear_btn.bind("<Leave>", lambda e: self.gear_btn.config(fg=GLASS["text_tertiary"]))
+
+    def _show_standings(self):
+        if self.standings_panel and self.standings_panel.winfo_exists():
+            self.standings_panel.lift()
+            return
+        self.standings_panel = StandingsPanel(self.root, self.api)
 
     def _show_settings(self):
         if self.settings_panel and self.settings_panel.winfo_exists():
@@ -1597,7 +1905,7 @@ class NHLTrackerApp:
         self.date_label.config(text=self._format_date_label(self.selected_date))
 
         self._clear_game_cards()
-        self._fetch_and_update()
+        self._request_refresh()
 
     def _go_to_today(self):
         """Jump back to today's date."""
@@ -1606,7 +1914,12 @@ class NHLTrackerApp:
             self.selected_date = today
             self.date_label.config(text=self._format_date_label(self.selected_date))
             self._clear_game_cards()
-            self._fetch_and_update()
+            self._request_refresh()
+
+    def _request_refresh(self):
+        """Fetch on a worker thread so clicks never block on network I/O."""
+        self.status_label.config(text="Loading...", fg=GLASS["text_tertiary"])
+        threading.Thread(target=self._fetch_and_update, daemon=True).start()
 
     def _manual_refresh(self):
         """Force an immediate refresh of game data."""
@@ -1689,9 +2002,14 @@ class NHLTrackerApp:
         # Update last updated time
         self.last_updated = datetime.now()
 
-        self.root.after(0, lambda: self._update_ui(game_list))
+        self.root.after(0, lambda: self._update_ui(game_list, date_str))
 
-    def _update_ui(self, games: List[dict]):
+    def _update_ui(self, games: List[dict], date_str: Optional[str] = None):
+        # A slower request for a date the user has already navigated away from
+        # must not overwrite the list they are looking at now.
+        if date_str is not None and date_str != self.selected_date.strftime("%Y-%m-%d"):
+            return
+
         live_count = sum(1 for g in games if g["game_state"] in ("LIVE", "CRIT"))
 
         if live_count > 0:

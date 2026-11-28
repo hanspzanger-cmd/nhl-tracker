@@ -1,6 +1,6 @@
 # NHL Tracker
 
-A lightweight desktop widget that displays live NHL scores, stats, and notifications. Built with Python and tkinter.
+A small desktop widget that sits on the right edge of your screen and shows live NHL scores, stats, and standings. Built with Python and tkinter.
 
 ![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-0078D6?logo=windows&logoColor=white)
@@ -8,23 +8,25 @@ A lightweight desktop widget that displays live NHL scores, stats, and notificat
 
 ## Features
 
-- **Live scoreboard** — Displays all games for the selected date with team logos, scores, period, and clock
-- **Game detail panel** — Click any game card for an expanded view with team records, skater stats (G, A, P, +/-, SOG, TOI, HIT, PIM), and goalie stats (SV, SA, SV%, GA)
-- **Goal horn** — Plays an audio alert when a goal is scored
-- **Visual notifications** — Cards flash red on goals and yellow during power plays
-- **Shootout tracking** — Displays shot-by-shot results during shootouts
-- **Auto-refresh** — Updates every 15 seconds with a manual refresh option
-- **Date navigation** — Browse past and upcoming games with arrow keys or on-screen buttons
-- **Settings panel** — Toggle goal horn, goal flash, and power play flash independently; settings persist across sessions
-- **Dark theme** — Apple-inspired glass/vibrancy aesthetic
+The main window is a slim sidebar listing every game for the selected date, with team logos, scores, period, and clock. It refreshes every 15 seconds, and you can force a refresh from the arrow in the header.
 
-## Screenshots
+Click any game card to open a detail panel with team records and full box score numbers: goals, assists, points, plus/minus, shots, time on ice, hits, and penalty minutes for skaters, plus saves, shots against, save percentage, and goals against for goalies. Live games keep the panel updated on their own 15 second timer.
 
-*The app runs as a slim sidebar anchored to the right edge of your screen.*
+The Standings link under the NHL logo opens a separate window split into Eastern and Western conferences, each broken out by division. Every team shows games played, record, points, point percentage, last ten, and current streak.
 
-## Quick Start
+Other things it does:
 
-### Run from source
+- Plays a goal horn when a team scores
+- Flashes cards red on goals and yellow during power plays
+- Shows shot by shot results during a shootout
+- Browses other dates with the arrow buttons, or click the date to jump back to today
+- Remembers your notification preferences between sessions
+
+Goal horn, goal flash, and power play flash can each be turned off independently from the gear icon at the bottom.
+
+## Running it
+
+From source:
 
 ```bash
 git clone https://github.com/hanspzanger-cmd/nhl-tracker.git
@@ -33,74 +35,65 @@ pip install Pillow
 python app.py
 ```
 
-### Build a standalone app
+To build a standalone app:
 
 ```bash
 pip install -r requirements.txt
 python build.py
 ```
 
-This produces:
-- **macOS** — `dist/NHL Tracker.app` (drag to Applications or double-click)
-- **Windows** — `dist/NHL Tracker/NHL Tracker.exe`
+That produces `dist/NHL Tracker.app` on macOS and `dist/NHL Tracker/NHL Tracker.exe` on Windows. Add `--clean` to wipe previous build artifacts first.
 
-Pass `--clean` to remove previous build artifacts before building:
+Prebuilt macOS and Windows downloads are on the [releases page](https://github.com/hanspzanger-cmd/nhl-tracker/releases).
 
-```bash
-python build.py --clean
+## How it works
+
+`app.py` holds the whole GUI. `NHLTrackerApp` is the sidebar, `GameCard` is a score tile, `GameDetailPanel` is the expanded box score, `StandingsPanel` is the standings window, and `SettingsPanel` holds the toggles. `nhl_api.py` is a stateless client for the public NHL API plus the parsing helpers that turn its responses into something the UI can use. `build.py` wraps PyInstaller.
+
+A background thread polls the schedule every 15 seconds. For each live game it also pulls the box score for player stats and shots, the play by play to work out power play situations, and the landing data during a shootout. Network calls all happen off the UI thread, so clicking around never blocks the window.
+
+`GameCard.update_game()` compares incoming data against the previous state, which is what triggers goal horns and flash animations.
+
+### Fonts and logos
+
+Two constants near the top of `app.py` control the detail panel's size:
+
+```python
+DETAIL_FONT_SCALE = 1.25   # scales every label in the detail panel
+DETAIL_LOGO_SIZE = 48      # base logo size, multiplied by the scale above
 ```
 
-## Project Structure
-
-```
-nhl-tracker/
-├── app.py             # Main GUI application (tkinter)
-├── nhl_api.py         # NHL API client and data parsing
-├── build.py           # Cross-platform PyInstaller build script
-├── requirements.txt   # Python dependencies
-├── goal_horn.wav      # Goal horn audio
-├── logos/             # Team logo PNGs (34 teams)
-└── .gitignore
-```
-
-## Technical Details
-
-### Architecture
-
-| Component | Description |
-|-----------|-------------|
-| `app.py` | GUI layer — `NHLTrackerApp` (main window), `GameCard` (score tiles), `GameDetailPanel` (expanded stats), `SettingsPanel` (notification toggles) |
-| `nhl_api.py` | Stateless API client wrapping `api-web.nhle.com/v1` — fetches schedules, boxscores, play-by-play, and standings |
-| `build.py` | PyInstaller wrapper that bundles logos, audio, and the API module into a standalone app for the current platform |
-
-### Data Flow
-
-1. A background thread polls the NHL schedule API every 15 seconds
-2. For each live game, the app fetches boxscore (player stats, SOG), play-by-play (power play detection), and landing data (shootout events)
-3. `GameCard.update_game()` diffs the new data against the previous state to trigger goal horns and flash animations
-4. The detail panel, when open, runs its own 15-second refresh for standings and per-player boxscore stats
+Change `DETAIL_FONT_SCALE` and the fonts, column widths, window width, and logos all move together. Team logos are 256x256 PNGs rendered from the league's vector files, so they stay sharp well past their current size.
 
 ### API
 
-All data comes from the public NHL API (`api-web.nhle.com/v1`). No API key required. Endpoints used:
+Everything comes from `api-web.nhle.com/v1`. No key required.
 
-- `schedule/{date}` — Daily game list
-- `gamecenter/{id}/boxscore` — Player stats and shots on goal
-- `gamecenter/{id}/play-by-play` — Penalty tracking for power play detection
-- `gamecenter/{id}/landing` — Shootout events and game summary
-- `standings/now` — Team records, streaks, and rankings
+| Endpoint | Used for |
+|----------|----------|
+| `schedule/{date}` | Daily game list |
+| `gamecenter/{id}/boxscore` | Player stats and shots on goal |
+| `gamecenter/{id}/play-by-play` | Penalty tracking for power play detection |
+| `gamecenter/{id}/landing` | Shootout events and game summary |
+| `standings/now` | Records, streaks, and rankings |
 
-### Platform Notes
+### Settings file
 
-- **macOS** — Uses `afplay` for audio, SF Pro Display font, native mousewheel deltas
-- **Windows** — Uses `winsound` for audio, Segoe UI font, scaled mousewheel deltas
-- **Linux** — Uses `aplay` for audio; tkinter must be installed (`sudo apt install python3-tk`)
+Preferences are stored outside the application bundle, so the app never writes to its own install directory:
+
+- macOS: `~/Library/Application Support/NHL Tracker/settings.json`
+- Windows: `%APPDATA%\NHL Tracker\settings.json`
+- Linux: `$XDG_CONFIG_HOME/NHL Tracker/settings.json`, falling back to `~/.config`
+
+Older versions kept this file next to the executable. If one is there it gets read once and migrated.
+
+### Platform notes
+
+Audio uses `afplay` on macOS, `winsound` on Windows, and `aplay` on Linux. Fonts default to SF Pro Display on macOS and Segoe UI elsewhere. Mousewheel deltas are scaled per platform. On Linux you may need to install tkinter separately with `sudo apt install python3-tk`.
 
 ## Requirements
 
-- Python 3.10+
-- [Pillow](https://python-pillow.org/) — Image loading for team logos
-- [PyInstaller](https://pyinstaller.org/) — Only needed for building standalone apps
+Python 3.10 or newer, and [Pillow](https://python-pillow.org/) for logo loading. [PyInstaller](https://pyinstaller.org/) is only needed if you are building a standalone app.
 
 ## License
 
