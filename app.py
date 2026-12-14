@@ -3,7 +3,7 @@ NHL Live Game Tracker
 A desktop widget with Apple glass/vibrancy aesthetic.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 import os
 import sys
@@ -113,6 +113,25 @@ def save_settings(settings: dict):
         print(f"Failed to save settings: {e}")
 
 
+def format_final_status(game_data: dict) -> str:
+    """Final label for a finished game, noting an overtime or shootout ending.
+
+    In the regular season overtime is period 4 and a shootout is period 5.
+    Playoff games have no shootout and keep adding periods, so period 5 there
+    is the second overtime, period 6 the third, and so on.
+    """
+    ending = (game_data.get("last_period_type") or game_data.get("period_type") or "").upper()
+    if ending == "SO":
+        return "Final/SO"
+    if ending == "OT":
+        try:
+            overtimes = int(game_data.get("period") or 4) - 3
+        except (TypeError, ValueError):
+            overtimes = 1
+        return "Final/OT" if overtimes <= 1 else f"Final/{overtimes}OT"
+    return "Final"
+
+
 def play_goal_horn(loops=3):
     """Play the goal horn sound effect in a background thread."""
     def _play():
@@ -182,6 +201,10 @@ DETAIL_LOGO_SIZE = 48
 # Logo cache to avoid reloading
 LOGO_CACHE: Dict[str, 'ImageTk.PhotoImage'] = {}
 LOGO_SIZE = 20  # Logo size in pixels
+
+# Width, in characters, of the status column on a game card. Wide enough for
+# the longest label it holds, "Final/SO", so the team rows stay aligned.
+STATUS_WIDTH = 8
 
 
 LOGOS_DIR = os.path.join(SCRIPT_DIR, "logos")
@@ -437,7 +460,7 @@ class GameCard(tk.Frame):
         if state in ("LIVE", "CRIT"):
             self.status_label = tk.Label(
                 self.status_frame, text="LIVE", fg=GLASS["red"], bg=self.default_bg,
-                font=(FONT_FAMILY, 10, "bold"), width=6, anchor=tk.W
+                font=(FONT_FAMILY, 10, "bold"), width=STATUS_WIDTH, anchor=tk.W
             )
             self.status_label.pack(anchor=tk.W)
             # Period/Time info for live games
@@ -452,8 +475,9 @@ class GameCard(tk.Frame):
             self.period_label.pack(anchor=tk.W)
         elif state in ("FINAL", "OFF"):
             self.status_label = tk.Label(
-                self.status_frame, text="Final", fg=GLASS["text_secondary"], bg=self.default_bg,
-                font=(FONT_FAMILY, 10), width=6, anchor=tk.W
+                self.status_frame, text=format_final_status(self.game_data),
+                fg=GLASS["text_secondary"], bg=self.default_bg,
+                font=(FONT_FAMILY, 10), width=STATUS_WIDTH, anchor=tk.W
             )
             self.status_label.pack(anchor=tk.W)
         else:
@@ -462,7 +486,7 @@ class GameCard(tk.Frame):
             ampm = self._format_start_time_ampm(self.game_data["start_time"])
             self.status_label = tk.Label(
                 self.status_frame, text=start_time, fg=GLASS["text"], bg=self.default_bg,
-                font=(FONT_FAMILY, 10, "bold"), width=6, anchor=tk.W
+                font=(FONT_FAMILY, 10, "bold"), width=STATUS_WIDTH, anchor=tk.W
             )
             self.status_label.pack(anchor=tk.W)
             self.period_label = tk.Label(
@@ -490,7 +514,7 @@ class GameCard(tk.Frame):
 
         self.away_name_label = tk.Label(
             self.away_frame, text=away['abbrev'], fg=GLASS["text"], bg=self.default_bg,
-            font=(FONT_FAMILY, 13, "bold"), width=4, anchor=tk.W
+            font=(FONT_FAMILY, 13, "bold"), width=3, anchor=tk.W
         )
         self.away_name_label.pack(side=tk.LEFT)
 
@@ -498,7 +522,7 @@ class GameCard(tk.Frame):
             self.away_frame, text=str(away["score"]), fg=GLASS["text"], bg=self.default_bg,
             font=(FONT_FAMILY, 13), width=2, anchor=tk.W
         )
-        self.away_score_label.pack(side=tk.RIGHT, padx=(10, 0))
+        self.away_score_label.pack(side=tk.RIGHT, padx=(6, 0))
 
         # Away shootout indicator (shows during shootout - only pack if has content)
         away_shootout_text = ""
@@ -527,7 +551,7 @@ class GameCard(tk.Frame):
 
         self.home_name_label = tk.Label(
             self.home_frame, text=home['abbrev'], fg=GLASS["text"], bg=self.default_bg,
-            font=(FONT_FAMILY, 13, "bold"), width=4, anchor=tk.W
+            font=(FONT_FAMILY, 13, "bold"), width=3, anchor=tk.W
         )
         self.home_name_label.pack(side=tk.LEFT)
 
@@ -535,7 +559,7 @@ class GameCard(tk.Frame):
             self.home_frame, text=str(home["score"]), fg=GLASS["text"], bg=self.default_bg,
             font=(FONT_FAMILY, 13), width=2, anchor=tk.W
         )
-        self.home_score_label.pack(side=tk.RIGHT, padx=(10, 0))
+        self.home_score_label.pack(side=tk.RIGHT, padx=(6, 0))
 
         # Home shootout indicator (shows during shootout - only pack if has content)
         home_shootout_text = ""
@@ -663,7 +687,8 @@ class GameCard(tk.Frame):
                 self.away_shootout_label.pack_forget()
                 self.home_shootout_label.pack_forget()
         elif state in ("FINAL", "OFF"):
-            self.status_label.config(text="Final", fg=GLASS["text_secondary"], font=(FONT_FAMILY, 10))
+            self.status_label.config(text=format_final_status(self.game_data),
+                                     fg=GLASS["text_secondary"], font=(FONT_FAMILY, 10))
             if hasattr(self, 'period_label'):
                 self.period_label.config(text="")
             # Hide shootout indicators for finished games
@@ -866,15 +891,17 @@ class GameDetailPanel(tk.Toplevel):
                 clock = clock_data.get("timeRemaining", "")
                 in_intermission = clock_data.get("inIntermission", False)
                 period = period_data.get("number", "")
+                period_type = period_data.get("periodType", "")
                 game_state = boxscore.get("gameState", self.game_data.get("game_state"))
 
                 self.after(0, lambda: self._update_live_display(
-                    away_score, home_score, period, clock, in_intermission, game_state, away_sog, home_sog
+                    away_score, home_score, period, clock, in_intermission, game_state, away_sog, home_sog,
+                    period_type
                 ))
 
         threading.Thread(target=fetch, daemon=True).start()
 
-    def _update_live_display(self, away_score, home_score, period, clock, in_intermission, game_state, away_sog=0, home_sog=0):
+    def _update_live_display(self, away_score, home_score, period, clock, in_intermission, game_state, away_sog=0, home_sog=0, period_type=""):
         """Update the display with fresh live data."""
         if not self.winfo_exists():
             return
@@ -892,7 +919,9 @@ class GameDetailPanel(tk.Toplevel):
         # Update status
         if hasattr(self, 'status_label'):
             if game_state in ("FINAL", "OFF"):
-                self.status_label.config(text="Final", fg=GLASS["text_tertiary"])
+                self.status_label.config(
+                    text=format_final_status({"period_type": period_type, "period": period}),
+                    fg=GLASS["text_tertiary"])
                 # Stop refreshing for finished games
                 if self.refresh_job:
                     self.after_cancel(self.refresh_job)
@@ -1006,7 +1035,8 @@ class GameDetailPanel(tk.Toplevel):
                      font=detail_font(12, "bold"))
             self.status_label.pack()
         elif state in ("FINAL", "OFF"):
-            self.status_label = tk.Label(score_frame, text="Final", fg=GLASS["text_tertiary"], bg=GLASS["bg"],
+            self.status_label = tk.Label(score_frame, text=format_final_status(self.game_data),
+                     fg=GLASS["text_tertiary"], bg=GLASS["bg"],
                      font=detail_font(12))
             self.status_label.pack()
         else:

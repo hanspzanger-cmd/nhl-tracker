@@ -318,6 +318,8 @@ def parse_game_info(game: dict) -> dict:
         },
         "period": game.get("periodDescriptor", {}).get("number"),
         "period_type": game.get("periodDescriptor", {}).get("periodType"),
+        # REG, OT or SO once the game is over
+        "last_period_type": game.get("gameOutcome", {}).get("lastPeriodType"),
         "clock": game.get("clock", {}).get("timeRemaining"),
         "venue": game.get("venue", {}).get("default", ""),
     }
